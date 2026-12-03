@@ -1,0 +1,26 @@
+{
+  // Wrangler reference for the same Worker and bindings. CI uses run_once.py.
+  "name": "cloudflare-infra-access",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-07-09",
+  "compatibility_flags": ["nodejs_compat", "experimental"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "unsafe": {
+    "bindings": [
+      {
+        "name": "GATEWAY_IDENTITY",
+        "type": "vpc_network",
+        "network_id": "cf1:network",
+        "identity": "runtime-email-alpha"
+      }
+    ]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "PROBE", "class_name": "AlphaProbeContainer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AlphaProbeContainer"] }],
+  "containers": [
+    { "class_name": "AlphaProbeContainer", "scheduling_policy": "durable_object" }
+  ]
+}

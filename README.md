@@ -1,13 +1,15 @@
 # Cloudflare Infrastructure Access alpha reproducer
 
 > [!IMPORTANT]
-> **Worker upload blocked: HTTP 401 / Cloudflare error `10015`**
+> **Latest Worker upload blocked: HTTP 403 / Cloudflare error `10196`**
 >
-> You do not have access to use Workers VPC Gateway Identity. Please ensure it is enabled. If you are an Enterprise user, reach out to your account team.
+> Cloudflare confirmed the account's VPC identity alpha flag is enabled. The retry returned [`10196` (Workers VPC permission denied)](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#error-10196-when-deploying-a-worker-with-a-vpc-binding) instead of `10015`.
 >
-> [Latest failed upload and logs](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/45603902182) · CF Ray `a60047ca7ee1b9e3-IAD`
+> [Failed upload and logs](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47066272183) · CF Ray `a6412dc8f917f290-IAD` · 2026-12-03 08:25:07 UTC
 
-This repository reproduces the Workers VPC Gateway Identity alpha upload. It also has an optional, unattended Container TCP probe.
+**Reproducer:** [Wrangler manifest](wrangler.jsonc) · [Worker entry point](worker.mjs) · [Container TCP probe](probe.mjs) · [REST uploader used in CI](run_once.py)
+
+GitHub Actions uses `run_once.py`, not Wrangler. It sends a multipart Workers API `PUT` with a fresh Worker name, the three source modules, and `metadata.bindings`. The failing run's `cloudflare-alpha-evidence` artifact includes `metadata.safe.json`, the exact upload-mode metadata. `wrangler.jsonc` shows the equivalent alpha binding, Container DO and SQLite migration in Wrangler syntax; it was not used for that run.
 
 ## Intended SSH experience
 
@@ -37,23 +39,25 @@ GitHub Actions has no signed-in Cloudflare One user from whom it can derive an i
 | Cloudflare account permission | Level | Mode |
 |---|---|---|
 | Workers Scripts | Edit | `upload`, `runtime` |
+| Connectivity Directory | Bind (first grant to verify for `10196`) | `upload`, `runtime` |
 | Containers | Edit | `runtime` (app creation and cleanup) |
 | Zero Trust | Read | `runtime` (target lookup) |
 | Access: Apps and Policies | Read | `runtime` (app and policy lookup) |
 
-The [latest public upload run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/45603902182) used `CLOUDFLARE_API_TOKEN`. GitHub does not show the Cloudflare grants for that secret. The documented levels above describe the API calls the workflow makes, not a verified minimum for the alpha binding. Record only confirmed permission names and levels here, never the token value or account ID.
-
-The earlier standalone attempt used a managed OAuth credential. Its effective grants were not recorded either. Successful read requests do not establish write permission or alpha entitlement. A missing permission is plausible, but **10015 does not distinguish it from account-level alpha enablement or another admission prerequisite**.
+For [`10196`](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#error-10196-when-deploying-a-worker-with-a-vpc-binding), Cloudflare says the token creator needs the account role and the API token needs the matching permission. An SSO-group-only role may not be inherited. Check **Connectivity Directory Bind** on both. Cloudflare specifically documents **Admin** for direct `tunnel_id` bindings; this uses `cf1:network`. Bind is not yet verified to be sufficient for the identity alpha, and the tested token's actual grants were not recorded.
 
 ## Observed failure
 
-| Attempt | UTC (2026-11-25) | Result | CF Ray |
+| Attempt | UTC | Result | CF Ray |
 |---|---|---|---|
-| [GitHub Actions, public upload-only run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/45603902182) | 11:23:17 | HTTP 401 / API error 10015 | `a60047ca7ee1b9e3-IAD` |
-| GitHub Actions, earlier upload-only run | 11:03:20 | HTTP 401 / API error 10015 | `a6002a8dbb892d0a-IAD` |
-| Standalone Container DO upload | 10:37:06 | HTTP 401 / API error 10015 | `a6000425fac4323a-ATH` |
+| [GitHub Actions retry](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47066272183) | 2026-12-03 08:25:07 | HTTP 403 / API error 10196 | `a6412dc8f917f290-IAD` |
+| [GitHub Actions, prior public run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/45603902182) | 2026-11-25 11:23:17 | HTTP 401 / API error 10015 | `a60047ca7ee1b9e3-IAD` |
+| GitHub Actions, earlier upload-only run | 2026-11-25 11:03:20 | HTTP 401 / API error 10015 | `a6002a8dbb892d0a-IAD` |
+| Standalone Container DO upload | 2026-11-25 10:37:06 | HTTP 401 / API error 10015 | `a6000425fac4323a-ATH` |
 
-All attempts stopped at upload. The latest GitHub run verified the Worker was absent both before and after the request (HTTP 404 / API error 10007). No Container app was created, no endpoint was enabled and no runtime traffic was sent. Can Cloudflare confirm alpha admission for the target account and identify any missing token permission or upload field? The timestamp and CF Ray above are sufficient to look up the rejected request.
+The code and workflow were unchanged between the two public runs. The earlier `10015` response said: “You do not have access to use Workers VPC Gateway Identity. Please ensure it is enabled. If you are an Enterprise user, reach out to your account team.”
+
+All attempts stopped at upload. The latest GitHub run verified the Worker was absent both before and after the request (HTTP 404 / API error 10007). No Container app was created, no endpoint was enabled and no runtime traffic was sent. The latest run retained `10196` but no response message. Can Cloudflare use the latest Ray to confirm which role or token permission check denied the upload?
 
 ## Upload shape
 
