@@ -273,9 +273,17 @@ class Attempt:
                                data={'enabled': True, 'previews_enabled': False})
         require(ok and sub['result'].get('enabled') is True and sub['result'].get('previews_enabled') is False,
                 'Endpoint enablement rejected or ambiguous')
-        event, _, _ = self.call('unauthenticated-404', '/probe', 'POST', host=host)
-        require(event['curl_exit'] == 0 and event['status'] == 404 and event.get('probe_response') == 'Not found',
-                'Unauthenticated guard not demonstrated; authenticated request withheld')
+        # A newly enabled workers.dev route may return an edge 404 before it reaches the Worker.
+        for delay in (0, 2, 5, 10):
+            if delay:
+                time.sleep(delay)
+            event, _, _ = self.call('unauthenticated-404', '/probe', 'POST', host=host)
+            if event['curl_exit'] != 0 or event['status'] != 404:
+                raise Stop('Unauthenticated guard not demonstrated; authenticated request withheld')
+            if event.get('probe_response') == 'Not found':
+                break
+        else:
+            raise Stop('Unauthenticated guard not demonstrated after endpoint readiness checks; authenticated request withheld')
         require(time.time_ns() // 1_000_000 < expiry, 'Endpoint bearer expired before use')
         self.state['authenticated_calls'] = 1
         self.save()

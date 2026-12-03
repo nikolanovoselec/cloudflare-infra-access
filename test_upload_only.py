@@ -127,7 +127,9 @@ elif method == 'POST' and worker.exists() and app.exists() and json.loads(endpoi
     if url == f'https://{name}.{SUBDOMAIN}.workers.dev/probe':
         record['authorization'] = authorization
         if authorization is None:
-            status, body = 404, 'Not found' if os.environ['FIXTURE_DENY_GUARD'] == '1' else 'Different 404'
+            prior = sum(1 for line in Path('requests.jsonl').read_text().splitlines()
+                        if json.loads(line).get('url') == url)
+            status, body = 404, 'Not found' if prior >= int(os.environ['FIXTURE_PENDING_DENIALS']) else 'Different 404'
         else:
             status, body = 200, json.loads(os.environ['FIXTURE_RUNTIME_RESULT'])
             body['debug'] = authorization + ' ' + api
@@ -145,7 +147,7 @@ def read_jsonl(path):
 
 class RunnerTestCase(unittest.TestCase):
     def invoke(self, *, admitted=False, account_id=ACCOUNT_ID, mode='upload-only',
-               version_bindings=False, deny_guard=True, endpoint_enabled=False, runtime_config=RUNTIME_CONFIG):
+               version_bindings=False, pending_denials=0, endpoint_enabled=False, runtime_config=RUNTIME_CONFIG):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('run_once.py', 'worker.mjs', 'probe.mjs', 'greeting.mjs'):
@@ -156,7 +158,7 @@ class RunnerTestCase(unittest.TestCase):
             env = {'PATH': str(root), 'CLOUDFLARE_API_TOKEN': API_TOKEN,
                    'FIXTURE_API': ACCOUNT_API, 'FIXTURE_ADMIT': str(int(admitted)),
                    'FIXTURE_PREFLIGHT': json.dumps(PREFLIGHT), 'FIXTURE_RUNTIME_RESULT': json.dumps(RUNTIME_RESULT),
-                   'FIXTURE_VERSION_BINDINGS': str(int(version_bindings)), 'FIXTURE_DENY_GUARD': str(int(deny_guard)),
+                   'FIXTURE_VERSION_BINDINGS': str(int(version_bindings)), 'FIXTURE_PENDING_DENIALS': str(pending_denials),
                    'FIXTURE_ENDPOINT_ENABLED': str(int(endpoint_enabled))}
             if mode == 'runtime-probe' and runtime_config is not None:
                 env['CLOUDFLARE_RUNTIME_CONFIG'] = json.dumps(runtime_config)
@@ -164,7 +166,7 @@ class RunnerTestCase(unittest.TestCase):
                 env['CLOUDFLARE_ACCOUNT_ID'] = account_id
             run = subprocess.run(
                 [sys.executable, 'run_once.py', '--authorized-' + mode], cwd=root,
-                env=env, text=True, capture_output=True, timeout=15,
+                env=env, text=True, capture_output=True, timeout=35,
             )
             self.assertEqual(run.returncode, 0, run.stderr)
             attempt = Path(run.stdout.strip())
@@ -347,12 +349,24 @@ class RuntimeProbeTest(RunnerTestCase):
             self.assertFalse(req['url'].startswith(APPS), req)
             self.assertNotEqual(req['method'], 'POST')
 
+    def test_eventually_ready_endpoint_requires_exact_denial_before_one_authenticated_probe(self):
+        summary, requests, events = self.invoke(mode='runtime-probe', admitted=True, pending_denials=1)
+        self.assertIs(summary['runtime_passed'], True)
+        self.assertEqual(summary['authenticated_calls'], 1)
+        warming, denied, authenticated = self.probe_requests(summary, requests)
+        self.assertEqual((warming, denied), ((404, None), (404, None)))
+        self.assertEqual(authenticated[0], 200)
+        guard_events = [event for event in events if event['stage'] == 'unauthenticated-404']
+        self.assertEqual([event.get('probe_response') for event in guard_events], [None, 'Not found'])
+        self.assert_cleanup(summary, requests)
+
     def test_unexpected_404_withholds_bearer_but_still_retires_owned_resources(self):
-        summary, requests, _ = self.invoke(mode='runtime-probe', admitted=True, deny_guard=False)
+        summary, requests, _ = self.invoke(mode='runtime-probe', admitted=True, pending_denials=10)
         self.assertIs(summary['upload_admitted'], True)
         self.assertIs(summary['runtime_passed'], False)
         self.assertIsNone(summary.get('runtime'))
-        self.assertEqual(self.probe_requests(summary, requests), [(404, None)])
+        self.assertEqual(self.probe_requests(summary, requests), [(404, None)] * 4)
+        self.assertEqual(summary['authenticated_calls'], 0)
         self.assert_cleanup(summary, requests)
 
 
