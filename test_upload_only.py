@@ -79,7 +79,11 @@ elif url.startswith(prefix):
             settings = json.loads(worker.read_text())
             if os.environ['FIXTURE_VERSION_BINDINGS'] == '1':
                 del settings['bindings']
-            status, body = success(settings)
+            if os.environ['FIXTURE_PENDING_OWNERSHIP'] == '1' and not Path('ownership-pending').exists():
+                Path('ownership-pending').touch()
+                status, body = 404, {'success': False, 'errors': [{'code': 10222}]}
+            else:
+                status, body = success(settings)
         else:
             status, body = 404, {'success': False, 'errors': [{'code': 10007}]}
     elif method == 'GET' and resource == 'versions/' + VERSION and worker.exists():
@@ -147,7 +151,8 @@ def read_jsonl(path):
 
 class RunnerTestCase(unittest.TestCase):
     def invoke(self, *, admitted=False, account_id=ACCOUNT_ID, mode='upload-only',
-               version_bindings=False, pending_denials=0, endpoint_enabled=False, runtime_config=RUNTIME_CONFIG):
+               version_bindings=False, pending_denials=0, pending_ownership=False,
+               endpoint_enabled=False, runtime_config=RUNTIME_CONFIG):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('run_once.py', 'worker.mjs', 'probe.mjs', 'greeting.mjs'):
@@ -159,6 +164,7 @@ class RunnerTestCase(unittest.TestCase):
                    'FIXTURE_API': ACCOUNT_API, 'FIXTURE_ADMIT': str(int(admitted)),
                    'FIXTURE_PREFLIGHT': json.dumps(PREFLIGHT), 'FIXTURE_RUNTIME_RESULT': json.dumps(RUNTIME_RESULT),
                    'FIXTURE_VERSION_BINDINGS': str(int(version_bindings)), 'FIXTURE_PENDING_DENIALS': str(pending_denials),
+                   'FIXTURE_PENDING_OWNERSHIP': str(int(pending_ownership)),
                    'FIXTURE_ENDPOINT_ENABLED': str(int(endpoint_enabled))}
             if mode == 'runtime-probe' and runtime_config is not None:
                 env['CLOUDFLARE_RUNTIME_CONFIG'] = json.dumps(runtime_config)
@@ -348,6 +354,15 @@ class RuntimeProbeTest(RunnerTestCase):
         for req in requests:
             self.assertFalse(req['url'].startswith(APPS), req)
             self.assertNotEqual(req['method'], 'POST')
+
+    def test_transient_ownership_lookup_waits_for_verified_marker_before_app_creation(self):
+        summary, requests, events = self.invoke(mode='runtime-probe', admitted=True, pending_ownership=True)
+        self.assertIs(summary['runtime_passed'], True)
+        first, second = [event for event in events if event['stage'] == 'worker-ownership']
+        self.assertEqual((first['status'], first['errors']), (404, [{'code': 10222}]))
+        self.assertEqual(second['status'], 200)
+        self.assertLess(events.index(second), next(i for i, event in enumerate(events) if event['stage'] == 'app-create'))
+        self.assert_cleanup(summary, requests)
 
     def test_eventually_ready_endpoint_requires_exact_denial_before_one_authenticated_probe(self):
         summary, requests, events = self.invoke(mode='runtime-probe', admitted=True, pending_denials=1)

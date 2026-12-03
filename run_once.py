@@ -138,13 +138,19 @@ class Attempt:
         ok = proc.returncode == 0 and 200 <= status < 300 and body.get('success') is True
         return event, body, ok
 
-    def readback_worker(self, stage):
-        event, body, ok = self.call(stage, self.path + '/settings')
-        absent = event['curl_exit'] == 0 and event['status'] == 404 and any(
-            e['code'] == 10007 for e in event.get('errors', []))
+    def readback_worker(self, stage, *, after_admission=False):
+        # An acknowledged fresh upload can precede routing visibility for its settings.
+        for delay in ((0, 1, 2, 4) if after_admission else (0,)):
+            if delay:
+                time.sleep(delay)
+            event, body, ok = self.call(stage, self.path + '/settings')
+            codes = {error['code'] for error in event.get('errors', [])}
+            not_found = event['curl_exit'] == 0 and event['status'] == 404
+            if not (after_admission and not_found and codes in ({10007}, {10222})):
+                break
         result = body.get('result', {}) if ok else {}
         owned = ok and ((result.get('annotations') or {}).get('workers/tag') == self.owner or self.owner in (result.get('tags') or []))
-        return absent, owned, result
+        return not_found and 10007 in codes, owned, result
 
     def apps_absent(self, stage):
         _, body, ok = self.call(stage, self.apps)
@@ -233,7 +239,7 @@ class Attempt:
         self.state['upload_admitted'] = admitted
         require(admitted, 'Upload rejected or ambiguous')
         require(body['result'].get('id') == self.name, 'Upload response Worker identifier did not match')
-        _, owned, settings = self.readback_worker('worker-ownership')
+        _, owned, settings = self.readback_worker('worker-ownership', after_admission=True)
         require(owned, 'Worker ownership marker not visible')
         _, sub, ok = self.call('subdomain-after-upload', self.path + '/subdomain')
         self.state['endpoints_disabled'] = (ok and sub['result'].get('enabled') is False
