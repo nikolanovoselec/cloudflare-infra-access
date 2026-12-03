@@ -11,10 +11,11 @@ export async function handleRequest(request, env) {
   const { pathname, search } = new URL(request.url);
   const expiry = Number(env.EXPIRES_AT);
   const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization') ?? '');
-  if (request.method !== 'POST' || pathname !== '/probe' || search || request.body !== null ||
+  if (request.method !== 'POST' || pathname !== '/probe' || search ||
       !Number.isSafeInteger(expiry) || Date.now() >= expiry || !bearer ||
       !/^[a-f0-9]{64}$/.test(env.PROBE_TOKEN_HASH ?? '') ||
-      !timingSafeEqual(createHash('sha256').update(bearer[1]).digest(), Buffer.from(env.PROBE_TOKEN_HASH, 'hex'))) {
+      !timingSafeEqual(createHash('sha256').update(bearer[1]).digest(), Buffer.from(env.PROBE_TOKEN_HASH, 'hex')) ||
+      !await hasEmptyBody(request.body, expiry) || Date.now() >= expiry) {
     return new Response('Not found', { status: 404, headers });
   }
   try {
@@ -23,6 +24,26 @@ export async function handleRequest(request, env) {
     return Response.json(result, { status, headers });
   } catch {
     return Response.json({ stage: 'durable-object' }, { status: 503, headers });
+  }
+}
+
+async function hasEmptyBody(body, expiry) {
+  if (!body) return true;
+  // An inbound POST can carry an empty stream rather than a null body.
+  const reader = body.getReader();
+  try {
+    return await bounded(async signal => {
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) return true;
+        if (value.byteLength !== 0) return false;
+      }
+      return false;
+    }, Math.min(expiry, Date.now() + 2_000));
+  } catch {
+    return false;
+  } finally {
+    void reader.cancel().catch(() => {});
   }
 }
 

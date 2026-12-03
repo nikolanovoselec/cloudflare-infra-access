@@ -83,6 +83,18 @@ test('invalid, expired, wrong route/method, and nonempty requests get identical 
   }
 });
 
+test('an authenticated zero-byte POST stream reaches the DO, but a nonempty stream does not', async () => {
+  const env = { ...environment(), PROBE: { getByName() {
+    return { async probe() { return { stage: 'already-used', registered: false }; } };
+  } } };
+  const post = parts => request(auth, { duplex: 'half', body: new ReadableStream({ start(controller) {
+    for (const part of parts) controller.enqueue(new Uint8Array(part));
+    controller.close();
+  } }) });
+  assert.equal((await handleRequest(post([[]]), env)).status, 409);
+  assert.equal((await handleRequest(post([[], [42]]), env)).status, 404);
+});
+
 test('concurrent and later authenticated calls cannot launch another container; no request inputs arrive at the DO', async (t) => {
   let release;
   const f = fixture({ registration: new Promise(resolve => { release = resolve; }) });
