@@ -60,7 +60,7 @@ These attempts stopped at upload. Readback verified the Worker was absent before
 
 ## Upload shape
 
-The REST request uses compatibility date `2026-07-09`, flags `nodejs_compat` and `experimental`, and a dedicated SQLite Container Durable Object. The Wrangler manifest omits only `experimental` from those settings to isolate the compatibility error. Cloudflare says the [flag cannot be enabled in production](https://developers.cloudflare.com/changelog/post/2026-08-18-connect-handler/); this does not establish whether the alpha TCP interception API works without it. In the Workers API metadata, the alpha binding is a top-level `bindings` entry (equivalent to `unsafe.bindings` in the [pinned Wrangler reference](https://github.com/nouvellonsteph/claudeflare-code/blob/8ea3267a37964cbb4515a849ab92e09a04fa9567/wrangler.jsonc)):
+The original REST `upload` reproducer uses compatibility date `2026-07-09`, flags `nodejs_compat` and `experimental`, and a dedicated SQLite Container Durable Object. Wrangler and the REST `runtime` probe omit `experimental`. Cloudflare says the [flag cannot be enabled in production](https://developers.cloudflare.com/changelog/post/2026-08-18-connect-handler/); this does not establish whether the alpha TCP interception API works without it. In the Workers API metadata, the alpha binding is a top-level `bindings` entry (equivalent to `unsafe.bindings` in the [pinned Wrangler reference](https://github.com/nouvellonsteph/claudeflare-code/blob/8ea3267a37964cbb4515a849ab92e09a04fa9567/wrangler.jsonc)):
 
 ```json
 {"name":"GATEWAY_IDENTITY","type":"vpc_network","network_id":"cf1:network","identity":"runtime-email-alpha"}

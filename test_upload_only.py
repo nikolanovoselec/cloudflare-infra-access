@@ -192,6 +192,9 @@ class RunnerTestCase(unittest.TestCase):
         upload = uploads[0]
         metadata = upload['metadata']
         do_class = 'AlphaProbeContainer'
+        # Runtime uses the compatibility settings accepted by the live Wrangler upload.
+        self.assertEqual(metadata['compatibility_date'], '2026-07-09')
+        self.assertEqual(metadata['compatibility_flags'], ['nodejs_compat'] if runtime else ['nodejs_compat', 'experimental'])
         bindings = [
             {'name': 'GATEWAY_IDENTITY', 'type': 'vpc_network', 'network_id': 'cf1:network',
              'identity': 'runtime-email-alpha'},

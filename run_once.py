@@ -196,9 +196,9 @@ class Attempt:
         absent, _, _ = self.readback_worker('worker-absence-before')
         require(absent, 'Generated Worker name absence not proven')
         self.state['worker_absent_before'] = True
-        # Keep the admission payload the same in both modes except for probe authorization.
+        # Runtime uses the flags accepted by Wrangler. Upload-only preserves the original reproducer.
         metadata = {'main_module': MODULES[0], 'compatibility_date': '2026-07-09',
-                    'compatibility_flags': ['nodejs_compat', 'experimental'],
+                    'compatibility_flags': ['nodejs_compat'] if runtime else ['nodejs_compat', 'experimental'],
                     'annotations': {'workers/tag': self.owner}, 'tags': [self.owner],
                     'bindings': [
                         {'name': 'GATEWAY_IDENTITY', 'type': 'vpc_network', 'network_id': 'cf1:network', 'identity': 'runtime-email-alpha'},
