@@ -1,9 +1,11 @@
 # Cloudflare Infrastructure Access alpha reproducer
 
 > [!IMPORTANT]
-> **Wrangler upload succeeded: HTTP 200 after removing `experimental`**
+> **Upload succeeds; runtime stops at the identity fetcher**
 >
-> The [successful run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47074294006) kept the same alpha binding, Worker code, and token as the [previous `400 / 10021` run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47073857245). Public endpoints were verified disabled, and the temporary Worker was deleted. No Container or SSH test ran. CF Ray: `a64178e1eec1305e-IAD` · 2026-12-03 09:16:23 UTC.
+> [Wrangler upload](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47074294006) returned HTTP 200 after removing only `experimental`. The alpha binding stayed unchanged. Upload Ray: `a64178e1eec1305e-IAD`.
+>
+> The [runtime probe](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47078840758) also uploaded successfully. The authenticated request reached the Durable Object and returned HTTP 503 with `identity-fetcher-rejected` before any TCP registration. No WARP session attachment or SSH greeting was verified. Both temporary resources were deleted and verified absent. Probe Ray: `a641a1f10a71ae39-LAX` · 2026-12-03 09:44:25 UTC.
 
 **Reproducer:** [Wrangler manifest](wrangler.jsonc) · [Worker entry point](worker.mjs) · [Container TCP probe](probe.mjs) · [REST uploader used in CI](run_once.py)
 
@@ -18,7 +20,7 @@ For a hosted container, the alpha example gets the signed-in user's email from v
 ## Run the diagnostic
 
 1. In **Settings → Secrets and variables → Actions**, set **`CLOUDFLARE_ACCOUNT_ID`** to the 32-character hexadecimal test account ID and **`CLOUDFLARE_API_TOKEN`** to a dedicated, short-lived token restricted to that account. Do not paste the token into an issue, commit, or chat. The managed session credential from the original attempt is not portable to GitHub Actions.
-2. In **Actions → Test VPC Identity Alpha Upload and Container TCP**, select **Run workflow** on `main`. Choose `wrangler` to reproduce the successful upload, or `upload` to try the original REST payload. The `runtime` option is a separate maintainer-only check and has not been validated. Pushes run mocked tests only; each manual run attempts at most one multipart upload.
+2. In **Actions → Test VPC Identity Alpha Upload and Container TCP**, select **Run workflow** on `main`. Choose `wrangler` to reproduce the successful upload, or `upload` to try the original REST payload. The `runtime` option is a separate maintainer-only check and currently stops at the identity fetcher. Pushes run mocked tests only; each manual run attempts at most one multipart upload.
 3. Open **diagnose → Run selected Cloudflare diagnostic**. The log shows each stage, HTTP status, Cloudflare error code and allowlisted message (including `10015`), CF Ray and timestamp. Runtime results and cleanup proof are reported separately. Share the run link or the `cloudflare-alpha-evidence` artifact. Neither includes the account ID or token. Check cleanup status if the job fails or is interrupted; the run records the generated resource names. Revoke the dedicated token after diagnosis.
 
 | Mode | What it does |
