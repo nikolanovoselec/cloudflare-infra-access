@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **Latest Wrangler upload blocked: HTTP 400 / Cloudflare error `10021`**
 >
-> Adding Connectivity Directory Admin changed the response from `403 / 10196` to [`400 / 10021` (Worker validation)](https://developers.cloudflare.com/workers/observability/errors/#validation-errors-10021). Cloudflare confirmed that the account's alpha flag is enabled. The [Wrangler run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47072596113) did not retain the validation detail or upload Ray. No Worker was created.
+> After Connectivity Directory Admin was added, the upload moved from `403 / 10196` to [`400 / 10021` (Worker validation)](https://developers.cloudflare.com/workers/observability/errors/#validation-errors-10021). The [Wrangler run with the expanded token grants](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47073857245) reported a compatibility configuration error. No Worker was created. CF Ray: `a641753929789a8e-IAD`.
 
 **Reproducer:** [Wrangler manifest](wrangler.jsonc) · [Worker entry point](worker.mjs) · [Container TCP probe](probe.mjs) · [REST uploader used in CI](run_once.py)
 
@@ -54,13 +54,13 @@ For [`10196`](https://developers.cloudflare.com/workers-vpc/reference/troublesho
 | GitHub Actions, earlier upload-only run | 2026-11-25 11:03:20 | HTTP 401 / API error 10015 | `a6002a8dbb892d0a-IAD` |
 | Standalone Container DO upload | 2026-11-25 10:37:06 | HTTP 401 / API error 10015 | `a6000425fac4323a-ATH` |
 
-The code and workflow were unchanged between the two public runs. The earlier `10015` response said: “You do not have access to use Workers VPC Gateway Identity. Please ensure it is enabled. If you are an Enterprise user, reach out to your account team.”
+The Worker code was unchanged between these REST runs. The earlier `10015` response said: “You do not have access to use Workers VPC Gateway Identity. Please ensure it is enabled. If you are an Enterprise user, reach out to your account team.”
 
-All attempts stopped at upload. The latest GitHub run verified the Worker was absent both before and after the request (HTTP 404 / API error 10007). No Container app was created, no endpoint was enabled and no runtime traffic was sent. The latest run retained `10196` but no response message. Can Cloudflare use the latest Ray to confirm which role or token permission check denied the upload?
+These attempts stopped at upload. Readback verified the Worker was absent before and after the requests. No Container app or endpoint was created, and no runtime traffic was sent.
 
 ## Upload shape
 
-The multipart request uses compatibility date `2026-07-09`, flags `nodejs_compat` and `experimental`, and a dedicated SQLite Container Durable Object. In the Workers API metadata, the alpha binding is a top-level `bindings` entry (equivalent to `unsafe.bindings` in the [pinned Wrangler reference](https://github.com/nouvellonsteph/claudeflare-code/blob/8ea3267a37964cbb4515a849ab92e09a04fa9567/wrangler.jsonc)):
+The REST request uses compatibility date `2026-07-09`, flags `nodejs_compat` and `experimental`, and a dedicated SQLite Container Durable Object. The Wrangler manifest omits only `experimental` from those settings to isolate the compatibility error. Cloudflare says the [flag cannot be enabled in production](https://developers.cloudflare.com/changelog/post/2026-08-18-connect-handler/); this does not establish whether the alpha TCP interception API works without it. In the Workers API metadata, the alpha binding is a top-level `bindings` entry (equivalent to `unsafe.bindings` in the [pinned Wrangler reference](https://github.com/nouvellonsteph/claudeflare-code/blob/8ea3267a37964cbb4515a849ab92e09a04fa9567/wrangler.jsonc)):
 
 ```json
 {"name":"GATEWAY_IDENTITY","type":"vpc_network","network_id":"cf1:network","identity":"runtime-email-alpha"}

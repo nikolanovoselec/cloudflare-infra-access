@@ -1,9 +1,9 @@
 {
-  // Wrangler reference for the same Worker and bindings. CI uses run_once.py.
+  // Wrangler upload diagnostic. REST modes retain the original alpha flags.
   "name": "cloudflare-infra-access",
   "main": "worker.mjs",
   "compatibility_date": "2026-07-09",
-  "compatibility_flags": ["nodejs_compat", "experimental"],
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
   "unsafe": {
