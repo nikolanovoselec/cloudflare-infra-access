@@ -177,10 +177,18 @@ class Attempt:
         require(len(policies) == 1 and info.get('total_count', 1) == 1, 'Policy list changed')
         policy = policies[0]
         rules = policy['connection_rules']['ssh']
-        require(policy['id'] == config['policy_id'] and policy['decision'] == 'allow' and policy['require'] == [{'email': {'email': config['identity']}}]
-                and len(policy['include']) == 1 and bool(policy['include'][0].get('device_posture', {}).get('integration_uid'))
-                and policy.get('exclude') == [] and rules['usernames'] == [config['ssh_username']] and rules['allow_email_alias'] is False,
-                'Policy no longer matches identity, device-posture requirement or SSH scope')
+        include = policy['include']
+        matches = {
+            'policy ID': policy['id'] == config['policy_id'],
+            'decision': policy['decision'] == 'allow',
+            'required identity': policy['require'] == [{'email': {'email': config['identity']}}],
+            'device posture': len(include) == 1 and bool(include[0].get('device_posture', {}).get('integration_uid')),
+            'exclusions': policy.get('exclude') == [],
+            'SSH username': rules['usernames'] == [config['ssh_username']],
+            'SSH email alias': rules['allow_email_alias'] is False,
+        }
+        mismatches = [label for label, matched in matches.items() if not matched]
+        require(not mismatches, 'Access policy mismatch: ' + ', '.join(mismatches))
         subdomain, _ = get('account-workers-subdomain', '/workers/subdomain')
         suffix = subdomain.get('subdomain', '')
         require(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', suffix), 'No valid existing workers.dev subdomain')
@@ -194,6 +202,10 @@ class Attempt:
                 'Set CLOUDFLARE_ACCOUNT_ID to the 32-character hexadecimal test account ID')
         self.account_id = account_id
         self.api = f'https://api.cloudflare.com/client/v4/accounts/{account_id}'
+        if self.state['mode'] == 'preflight':
+            self.preflight(runtime_config())
+            self.state['result'] = 'Runtime scope matches; no upload or probe performed'
+            return
         runtime = self.state['mode'] == 'runtime'
         if runtime:
             self.state.update(app_create_calls=0, authenticated_calls=0, runtime_passed=False)
@@ -326,9 +338,10 @@ def interrupted(signum, frame):
 
 
 def main():
-    modes = {'--authorized-upload-only': 'upload', '--authorized-runtime-probe': 'runtime'}
+    modes = {'--authorized-upload-only': 'upload', '--authorized-runtime-probe': 'runtime',
+             '--authorized-preflight': 'preflight'}
     if len(sys.argv) != 2 or sys.argv[1] not in modes:
-        sys.exit('No action. Use --authorized-upload-only or --authorized-runtime-probe for one authorized attempt.')
+        sys.exit('No action. Choose --authorized-upload-only, --authorized-runtime-probe, or --authorized-preflight.')
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)

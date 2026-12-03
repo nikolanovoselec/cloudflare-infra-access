@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'REST upload, Wrangler deploy without Container rollout, or fixed-target TCP probe'
+        description: 'REST upload, Wrangler upload, runtime scope check, or fixed-target TCP probe'
         type: choice
-        options: [upload, wrangler, runtime]
+        options: [upload, wrangler, preflight, runtime]
         default: upload
         required: true
 
@@ -50,7 +50,7 @@ jobs:
           DIAGNOSTIC_MODE: ${{ inputs.mode }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_RUNTIME_CONFIG: ${{ inputs.mode == 'runtime' && secrets.CLOUDFLARE_RUNTIME_CONFIG || '' }}
+          CLOUDFLARE_RUNTIME_CONFIG: ${{ (inputs.mode == 'runtime' || inputs.mode == 'preflight') && secrets.CLOUDFLARE_RUNTIME_CONFIG || '' }}
         run: |
           case "${CLOUDFLARE_API_TOKEN:-}" in
             ''|CF_TOKEN|codeflare-oauth|codeflare-enterprise)
@@ -61,7 +61,8 @@ jobs:
           case "$DIAGNOSTIC_MODE" in
             upload) mode=--authorized-upload-only ;;
             runtime) mode=--authorized-runtime-probe ;;
-            *) echo '::error::Select upload or runtime.'; exit 1 ;;
+            preflight) mode=--authorized-preflight ;;
+            *) echo '::error::Select upload, preflight, or runtime.'; exit 1 ;;
           esac
           attempt_dir="$(python3 run_once.py "$mode")"
           python3 - "$attempt_dir" <<'PY'
@@ -91,7 +92,10 @@ jobs:
               worker_absent = state.get('worker_absent_after') is True
               cleanup = f'Cleanup: Worker absence verified = {worker_absent}.'
               passed = state.get('upload_admitted') is True and state.get('endpoints_disabled') is True and worker_absent
-              if state['mode'] == 'runtime':
+              if state['mode'] == 'preflight':
+                  cleanup = 'Cleanup: not needed (read-only checks).'
+                  passed = state.get('scope_readback_matched') is True and state['upload_calls'] == 0
+              elif state['mode'] == 'runtime':
                   runtime = 'Runtime: ' + (json.dumps(state['runtime']) if state.get('runtime') else 'not reached or no usable response')
                   print(runtime)
                   print(f'\n{runtime}', file=out)

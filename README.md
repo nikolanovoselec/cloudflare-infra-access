@@ -25,6 +25,7 @@ For a hosted container, the alpha example gets the signed-in user's email from v
 |---|---|
 | `upload` (default) | Uploads the Worker with the alpha binding and Container DO declaration, without enabling a URL, creating a Container app, or calling Zero Trust. Verifies URL state and retires the Worker after the test. |
 | `wrangler` | Runs `wrangler deploy` with the same alpha binding and `--containers-rollout none`. No public endpoint, Container app rollout, or SSH test. |
+| `preflight` | Reads the configured runtime target and policy and reports any mismatched settings without uploading or sending probe traffic. |
 | `runtime` | Checks the existing fixed Infrastructure target, app and policy. If the fresh upload is admitted, associates one temporary Container app, enables a short-lived protected endpoint, runs one bounded TCP probe, and verifies retirement of both resources. No policy or routing writes. |
 
 Scope the token to the test account only. Keep write access restricted to people trusted to modify workflows using the deployment token. The repository owner can dispatch the run and share the result.
@@ -40,8 +41,8 @@ GitHub Actions has no signed-in Cloudflare One user from whom it can derive an i
 | Workers Scripts | Edit | `upload`, `wrangler`, `runtime` |
 | Connectivity Directory | Bind (first grant to verify for `10196`) | `upload`, `wrangler`, `runtime` |
 | Containers | Edit | `runtime` (app creation and cleanup) |
-| Zero Trust | Read | `runtime` (target lookup) |
-| Access: Apps and Policies | Read | `runtime` (app and policy lookup) |
+| Zero Trust | Read | `preflight`, `runtime` (target lookup) |
+| Access: Apps and Policies | Read | `preflight`, `runtime` (app and policy lookup) |
 
 For [`10196`](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#error-10196-when-deploying-a-worker-with-a-vpc-binding), Cloudflare says the token creator needs the account role and the API token needs the matching permission. An SSO-group-only role may not be inherited. Check **Connectivity Directory Bind** on both. Cloudflare specifically documents **Admin** for direct `tunnel_id` bindings; this uses `cf1:network`. Bind alone returned `10196` in this test. After Admin was added, the response changed to `10021`. The successful run used a token that also had other permissions, so it does not establish the minimum grants for the alpha binding.
 

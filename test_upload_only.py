@@ -152,7 +152,7 @@ def read_jsonl(path):
 class RunnerTestCase(unittest.TestCase):
     def invoke(self, *, admitted=False, account_id=ACCOUNT_ID, mode='upload-only',
                version_bindings=False, pending_denials=0, pending_ownership=False,
-               endpoint_enabled=False, runtime_config=RUNTIME_CONFIG):
+               endpoint_enabled=False, runtime_config=RUNTIME_CONFIG, preflight=PREFLIGHT):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('run_once.py', 'worker.mjs', 'probe.mjs', 'greeting.mjs'):
@@ -162,11 +162,11 @@ class RunnerTestCase(unittest.TestCase):
             curl.chmod(0o700)
             env = {'PATH': str(root), 'CLOUDFLARE_API_TOKEN': API_TOKEN,
                    'FIXTURE_API': ACCOUNT_API, 'FIXTURE_ADMIT': str(int(admitted)),
-                   'FIXTURE_PREFLIGHT': json.dumps(PREFLIGHT), 'FIXTURE_RUNTIME_RESULT': json.dumps(RUNTIME_RESULT),
+                   'FIXTURE_PREFLIGHT': json.dumps(preflight), 'FIXTURE_RUNTIME_RESULT': json.dumps(RUNTIME_RESULT),
                    'FIXTURE_VERSION_BINDINGS': str(int(version_bindings)), 'FIXTURE_PENDING_DENIALS': str(pending_denials),
                    'FIXTURE_PENDING_OWNERSHIP': str(int(pending_ownership)),
                    'FIXTURE_ENDPOINT_ENABLED': str(int(endpoint_enabled))}
-            if mode == 'runtime-probe' and runtime_config is not None:
+            if mode in {'runtime-probe', 'preflight'} and runtime_config is not None:
                 env['CLOUDFLARE_RUNTIME_CONFIG'] = json.dumps(runtime_config)
             if account_id is not None:
                 env['CLOUDFLARE_ACCOUNT_ID'] = account_id
@@ -276,6 +276,26 @@ class RuntimeProbeTest(RunnerTestCase):
                 self.assertEqual(summary['upload_calls'], 0)
                 self.assertIn('CLOUDFLARE_RUNTIME_CONFIG', summary['result'])
                 self.assertEqual(requests, [])
+
+    def test_preflight_has_no_mutations_even_when_scope_matches(self):
+        summary, requests, _ = self.invoke(mode='preflight', admitted=True)
+        self.assertIs(summary['scope_readback_matched'], True)
+        self.assertEqual(summary['upload_calls'], 0)
+        self.assertEqual([(req['method'], req['url']) for req in requests],
+                         [('GET', ACCOUNT_API + path) for path in PREFLIGHT])
+
+    def test_policy_mismatch_reports_categories_and_stops_before_upload(self):
+        path = f'/access/apps/{ACCESS}/policies'
+        changed = dict(PREFLIGHT[path][0], include=[], exclude=[{'email': {'email': 'private@example.invalid'}}])
+        preflight = dict(PREFLIGHT, **{path: [changed]})
+        for mode in ('preflight', 'runtime-probe'):
+            with self.subTest(mode=mode):
+                summary, requests, _ = self.invoke(mode=mode, admitted=True, preflight=preflight)
+                self.assertEqual(summary['upload_calls'], 0)
+                self.assertEqual(summary['result'], 'Access policy mismatch: device posture, exclusions')
+                self.assertNotIn('private@example.invalid', json.dumps(summary))
+                self.assertEqual([(req['method'], req['url']) for req in requests],
+                                 [('GET', ACCOUNT_API + p) for p in PREFLIGHT if p != '/workers/subdomain'])
 
     def assert_cleanup(self, summary, requests):
         self.assertIs(summary['worker_absent_after'], True)
