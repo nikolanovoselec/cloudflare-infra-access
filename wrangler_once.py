@@ -21,7 +21,13 @@ VALIDATION_DETAILS = (
     (r'\bTypeError\b', 'type error'),
     (r'startup[^\n]*CPU time', 'startup CPU limit'),
     (r'startup[^\n]*memory', 'startup memory limit'),
+    (r'\bbindings?\b[^\n]*(?:invalid|unsupported|not allowed|not found|must|unknown)|(?:invalid|unsupported|unknown)\s+binding', 'binding configuration'),
+    (r'\bmigration\b|\bnew_sqlite_classes\b', 'Durable Object migration'),
+    (r'\bcompatibility (?:date|flag)\b|\bcompatibility_(?:date|flags)\b', 'compatibility configuration'),
+    (r'\bscheduling_policy\b|\bcontainer application\b', 'Container application configuration'),
 )
+PUBLIC_SOURCE = re.compile(r'(?<![\w.-])(' + '|'.join(map(re.escape, MODULES)) + r'):(\d{1,5}):(\d{1,5})\b')
+PUBLIC_BINDINGS = re.compile(r'\b(GATEWAY_IDENTITY|PROBE)\b')
 
 
 def response_errors(text):
@@ -34,16 +40,28 @@ def response_errors(text):
     if not isinstance(errors, list):
         return []
     result = []
-    for error in errors:
-        if not isinstance(error, dict) or type(code := error.get('code')) is not int:
-            continue
-        item = {'code': code}
-        message = error.get('message')
-        if code == 10021 and isinstance(message, str):
-            detail = next((label for pattern, label in VALIDATION_DETAILS if re.search(pattern, message, re.I)), None)
-            if detail:
-                item['validation'] = detail
-        result.append(item)
+
+    def collect(entries, validation=False, depth=0):
+        for error in entries[:16]:
+            if not isinstance(error, dict) or type(code := error.get('code')) is not int:
+                continue
+            item = {'code': code}
+            is_validation = validation or code == 10021
+            message = error.get('message')
+            if is_validation and isinstance(message, str):
+                detail = next((label for pattern, label in VALIDATION_DETAILS if re.search(pattern, message, re.I)), None)
+                if detail:
+                    item['validation'] = detail
+                if location := PUBLIC_SOURCE.search(message):
+                    item['source'] = ':'.join(location.groups())
+                if detail == 'binding configuration' and (binding := PUBLIC_BINDINGS.search(message)):
+                    item['binding'] = binding[1]
+            result.append(item)
+            chain = error.get('error_chain')
+            if isinstance(chain, list) and depth < 2:
+                collect(chain, is_validation, depth + 1)
+
+    collect(errors)
     return result
 
 
@@ -107,14 +125,16 @@ def deploy(attempt, executable):
     codes = sorted({error['code'] for event in uploads for error in event.get('errors', [])})
     if not codes:
         codes = sorted({int(code) for code in re.findall(r'\[code: (\d{1,8})\]', output)})
-    attempt.state.update(wrangler_exit=result.returncode, api_error_codes=codes, upload_responses=uploads)
+    attempt.state.update(wrangler_exit=result.returncode, api_error_codes=codes, upload_responses=uploads,
+                         upload_calls=len(uploads))
     for event in events:
         if event['stage'] == 'worker-upload' or event['status'] >= 400:
             print(f"{event['stage']}: {event['method']} HTTP {event['status']}; "
                   f"CF Ray {event['cf_ray'] or 'not captured'}; {event['http_date'] or 'no response timestamp'}")
             for error in event.get('errors', []):
-                if 'validation' in error:
-                    print(f"Worker validation {error['code']}: {error['validation']}")
+                if any(key in error for key in ('validation', 'binding', 'source')):
+                    detail = ', '.join(error[k] for k in ('validation', 'binding', 'source') if k in error)
+                    print(f"Worker validation {error['code']}: {detail}")
     print('Wrangler API error codes:', ', '.join(map(str, codes)) or 'none captured')
     require(result.returncode == 0, 'Wrangler failed; see recorded upload response and API error codes')
     _, owned, _ = attempt.readback_worker('worker-ownership')

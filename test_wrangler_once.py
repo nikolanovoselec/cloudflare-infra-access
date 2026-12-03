@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from wrangler_once import api_events
@@ -41,6 +42,26 @@ RESPONSE: {{"errors":[{{"code":10021,"message":"Uncaught ReferenceError: secret-
             {'stage': 'worker-upload', 'method': 'PUT', 'status': 400,
              'cf_ray': 'deadbeef-IAD', 'http_date': None,
              'errors': [{'code': 10021, 'validation': 'undefined reference'}, {'code': 10021}]},
+        ])
+
+    def test_nested_validation_reports_known_binding_and_source_only(self):
+        body = json.dumps({'errors': [{'code': 10021, 'message': 'Worker validation failed', 'error_chain': [
+            {'code': 10021, 'message': 'Binding GATEWAY_IDENTITY has invalid identity value user@example.invalid'},
+            {'code': 10021, 'message': 'Uncaught TypeError: private-value at private/path/probe.mjs:12:8'},
+            {'code': 10021, 'message': 'Uncaught TypeError: private-value at private/path/credentials.mjs:12:8'},
+        ]}]})
+        log = f'''-- START CF API REQUEST: PUT {URL}
+-- START CF API RESPONSE: Bad Request 400
+HEADERS: {{"cf-ray":"deadbeef-IAD"}}
+RESPONSE: {body}
+-- END CF API RESPONSE
+'''
+        errors, = [event['errors'] for event in api_events(log, URL)]
+        self.assertEqual(errors, [
+            {'code': 10021},
+            {'code': 10021, 'validation': 'binding configuration', 'binding': 'GATEWAY_IDENTITY'},
+            {'code': 10021, 'validation': 'type error', 'source': 'probe.mjs:12:8'},
+            {'code': 10021, 'validation': 'type error'},
         ])
 
     def test_does_not_infer_upload_response_when_none_was_logged(self):
