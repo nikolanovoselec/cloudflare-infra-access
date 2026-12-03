@@ -1,9 +1,9 @@
 # Cloudflare Infrastructure Access alpha reproducer
 
 > [!IMPORTANT]
-> **Latest Wrangler upload blocked: HTTP 400 / Cloudflare error `10021`**
+> **Wrangler upload succeeded: HTTP 200 after removing `experimental`**
 >
-> After Connectivity Directory Admin was added, the upload moved from `403 / 10196` to [`400 / 10021` (Worker validation)](https://developers.cloudflare.com/workers/observability/errors/#validation-errors-10021). The [Wrangler run with the expanded token grants](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47073857245) reported a compatibility configuration error. No Worker was created. CF Ray: `a641753929789a8e-IAD`.
+> The [successful run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47074294006) kept the same alpha binding, Worker code, and token as the [previous `400 / 10021` run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47073857245). Public endpoints were verified disabled, and the temporary Worker was deleted. No Container or SSH test ran. CF Ray: `a64178e1eec1305e-IAD` · 2026-12-03 09:16:23 UTC.
 
 **Reproducer:** [Wrangler manifest](wrangler.jsonc) · [Worker entry point](worker.mjs) · [Container TCP probe](probe.mjs) · [REST uploader used in CI](run_once.py)
 
@@ -18,7 +18,7 @@ For a hosted container, the alpha example gets the signed-in user's email from v
 ## Run the diagnostic
 
 1. In **Settings → Secrets and variables → Actions**, set **`CLOUDFLARE_ACCOUNT_ID`** to the 32-character hexadecimal test account ID and **`CLOUDFLARE_API_TOKEN`** to a dedicated, short-lived token restricted to that account. Do not paste the token into an issue, commit, or chat. The managed session credential from the original attempt is not portable to GitHub Actions.
-2. In **Actions → Test VPC Identity Alpha Upload and Container TCP**, select **Run workflow** on `main`. Choose `upload` first. The `runtime` option is a maintainer-only CI check, not the user SSH flow. Run it only after upload succeeds and only with the approved test fixture configured. Pushes run mocked tests only; each manual run attempts at most one multipart upload.
+2. In **Actions → Test VPC Identity Alpha Upload and Container TCP**, select **Run workflow** on `main`. Choose `wrangler` to reproduce the successful upload, or `upload` to try the original REST payload. The `runtime` option is a separate maintainer-only check and has not been validated. Pushes run mocked tests only; each manual run attempts at most one multipart upload.
 3. Open **diagnose → Run selected Cloudflare diagnostic**. The log shows each stage, HTTP status, Cloudflare error code and allowlisted message (including `10015`), CF Ray and timestamp. Runtime results and cleanup proof are reported separately. Share the run link or the `cloudflare-alpha-evidence` artifact. Neither includes the account ID or token. Check cleanup status if the job fails or is interrupted; the run records the generated resource names. Revoke the dedicated token after diagnosis.
 
 | Mode | What it does |
@@ -43,7 +43,7 @@ GitHub Actions has no signed-in Cloudflare One user from whom it can derive an i
 | Zero Trust | Read | `runtime` (target lookup) |
 | Access: Apps and Policies | Read | `runtime` (app and policy lookup) |
 
-For [`10196`](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#error-10196-when-deploying-a-worker-with-a-vpc-binding), Cloudflare says the token creator needs the account role and the API token needs the matching permission. An SSO-group-only role may not be inherited. Check **Connectivity Directory Bind** on both. Cloudflare specifically documents **Admin** for direct `tunnel_id` bindings; this uses `cf1:network`. Bind is not yet verified to be sufficient for the identity alpha, and the tested token's actual grants were not recorded.
+For [`10196`](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#error-10196-when-deploying-a-worker-with-a-vpc-binding), Cloudflare says the token creator needs the account role and the API token needs the matching permission. An SSO-group-only role may not be inherited. Check **Connectivity Directory Bind** on both. Cloudflare specifically documents **Admin** for direct `tunnel_id` bindings; this uses `cf1:network`. Bind alone returned `10196` in this test. After Admin was added, the response changed to `10021`. The successful run used a token that also had other permissions, so it does not establish the minimum grants for the alpha binding.
 
 ## Observed failure
 
