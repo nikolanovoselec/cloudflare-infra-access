@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Test upload only, or also run the approved fixed-target TCP probe'
+        description: 'REST upload, Wrangler deploy without Container rollout, or fixed-target TCP probe'
         type: choice
-        options: [upload, runtime]
+        options: [upload, wrangler, runtime]
         default: upload
         required: true
 
@@ -31,10 +31,10 @@ jobs:
           node --check worker.mjs
           node --check greeting.mjs
           node --test probe.test.mjs
-          python3 -m unittest test_upload_only
+          python3 -m unittest test_upload_only test_wrangler_once
 
   diagnose:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode != 'wrangler'
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -112,5 +112,42 @@ jobs:
             cf-ia-do-*/summary.safe.json
             cf-ia-do-*/http.safe.jsonl
             cf-ia-do-*/metadata.safe.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  wrangler:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'wrangler'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: cloudflare-alpha-diagnostic
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Install pinned Wrangler and validate manifest without credentials
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/alpha-wrangler" --no-audit --no-fund wrangler@4.170.0
+          "$RUNNER_TEMP/alpha-wrangler/node_modules/.bin/wrangler" deploy --config wrangler.jsonc --no-autoconfig --containers-rollout none --dry-run
+      - name: Deploy and retire one temporary Worker with Wrangler
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 wrangler_once.py --authorized-wrangler-deploy "$RUNNER_TEMP/alpha-wrangler/node_modules/.bin/wrangler"
+      - name: Retain redacted Wrangler evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wrangler-alpha-evidence
+          path: |
+            cf-ia-do-*/summary.safe.json
+            cf-ia-do-*/http.safe.jsonl
           if-no-files-found: ignore
           retention-days: 7

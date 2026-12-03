@@ -9,7 +9,7 @@
 
 **Reproducer:** [Wrangler manifest](wrangler.jsonc) · [Worker entry point](worker.mjs) · [Container TCP probe](probe.mjs) · [REST uploader used in CI](run_once.py)
 
-GitHub Actions uses `run_once.py`, not Wrangler. It sends a multipart Workers API `PUT` with a fresh Worker name, the three source modules, and `metadata.bindings`. The failing run's `cloudflare-alpha-evidence` artifact includes `metadata.safe.json`, the exact upload-mode metadata. `wrangler.jsonc` shows the equivalent alpha binding, Container DO and SQLite migration in Wrangler syntax; it was not used for that run.
+The failing REST run used `run_once.py`, not Wrangler. Its `cloudflare-alpha-evidence` artifact includes the exact upload-mode `metadata.safe.json`. To compare with the CLI, select `wrangler` in Actions: it uses the checked-in manifest, disables Container rollout, and retires the temporary Worker after the attempt.
 
 ## Intended SSH experience
 
@@ -26,6 +26,7 @@ For a hosted container, the alpha example gets the signed-in user's email from v
 | Mode | What it does |
 |---|---|
 | `upload` (default) | Uploads the Worker with the alpha binding and Container DO declaration, without enabling a URL, creating a Container app, or calling Zero Trust. Verifies URL state and retires the Worker after the test. |
+| `wrangler` | Runs `wrangler deploy` with the same alpha binding and `--containers-rollout none`. No public endpoint, Container app rollout, or SSH test. |
 | `runtime` | Checks the existing fixed Infrastructure target, app and policy. If the fresh upload is admitted, associates one temporary Container app, enables a short-lived protected endpoint, runs one bounded TCP probe, and verifies retirement of both resources. No policy or routing writes. |
 
 Scope the token to the test account only. Keep write access restricted to people trusted to modify workflows using the deployment token. The repository owner can dispatch the run and share the result.
@@ -38,8 +39,8 @@ GitHub Actions has no signed-in Cloudflare One user from whom it can derive an i
 
 | Cloudflare account permission | Level | Mode |
 |---|---|---|
-| Workers Scripts | Edit | `upload`, `runtime` |
-| Connectivity Directory | Bind (first grant to verify for `10196`) | `upload`, `runtime` |
+| Workers Scripts | Edit | `upload`, `wrangler`, `runtime` |
+| Connectivity Directory | Bind (first grant to verify for `10196`) | `upload`, `wrangler`, `runtime` |
 | Containers | Edit | `runtime` (app creation and cleanup) |
 | Zero Trust | Read | `runtime` (target lookup) |
 | Access: Apps and Policies | Read | `runtime` (app and policy lookup) |
