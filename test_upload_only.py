@@ -152,7 +152,8 @@ def read_jsonl(path):
 class RunnerTestCase(unittest.TestCase):
     def invoke(self, *, admitted=False, account_id=ACCOUNT_ID, mode='upload-only',
                version_bindings=False, pending_denials=0, pending_ownership=False,
-               endpoint_enabled=False, runtime_config=RUNTIME_CONFIG, preflight=PREFLIGHT):
+               endpoint_enabled=False, runtime_config=RUNTIME_CONFIG, preflight=PREFLIGHT,
+               runtime_result=RUNTIME_RESULT):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('run_once.py', 'worker.mjs', 'probe.mjs', 'greeting.mjs'):
@@ -162,7 +163,7 @@ class RunnerTestCase(unittest.TestCase):
             curl.chmod(0o700)
             env = {'PATH': str(root), 'CLOUDFLARE_API_TOKEN': API_TOKEN,
                    'FIXTURE_API': ACCOUNT_API, 'FIXTURE_ADMIT': str(int(admitted)),
-                   'FIXTURE_PREFLIGHT': json.dumps(preflight), 'FIXTURE_RUNTIME_RESULT': json.dumps(RUNTIME_RESULT),
+                   'FIXTURE_PREFLIGHT': json.dumps(preflight), 'FIXTURE_RUNTIME_RESULT': json.dumps(runtime_result),
                    'FIXTURE_VERSION_BINDINGS': str(int(version_bindings)), 'FIXTURE_PENDING_DENIALS': str(pending_denials),
                    'FIXTURE_PENDING_OWNERSHIP': str(int(pending_ownership)),
                    'FIXTURE_ENDPOINT_ENABLED': str(int(endpoint_enabled))}
@@ -346,6 +347,16 @@ class RuntimeProbeTest(RunnerTestCase):
                 self.assertEqual(status, 200)
                 self.assertRegex(header, r'^Authorization: Bearer [0-9a-f]{64}$')
                 self.assertEqual(hashlib.sha256(header.rsplit(' ', 1)[-1].encode()).hexdigest(), token_hash)
+                self.assert_cleanup(summary, requests)
+
+    def test_identity_failures_are_kept_as_safe_runtime_stages(self):
+        for stage in ('identity-binding-missing', 'identity-method-missing',
+                      'identity-fetcher-timeout', 'identity-fetcher-rejected'):
+            with self.subTest(stage=stage):
+                result = {'stage': stage, 'registered': False}
+                summary, requests, _ = self.invoke(mode='runtime-probe', admitted=True, runtime_result=result)
+                self.assertEqual(summary['runtime'], result)
+                self.assertFalse(summary['runtime_passed'])
                 self.assert_cleanup(summary, requests)
 
     def test_runtime_upload_rejection_never_calls_containers_or_probe(self):

@@ -54,13 +54,15 @@ export async function claimProbe(storage) {
   return claimed;
 }
 
+class DeadlineExceeded extends Error {}
+
 function bounded(work, deadline) {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw Error('Deadline');
+  if (remaining <= 0) throw new DeadlineExceeded();
   const controller = new AbortController();
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => { controller.abort(); reject(Error('Deadline')); }, remaining);
+    timer = setTimeout(() => { controller.abort(); reject(new DeadlineExceeded()); }, remaining);
   });
   return Promise.race([timeout, Promise.resolve().then(() => work(controller.signal))]).finally(() => {
     clearTimeout(timer);
@@ -97,15 +99,21 @@ export async function runProbe({ storage, container }, binding, expiry, {ip, ide
     return { stage: 'runtime-config', registered: false };
   }
   if (!await claimProbe(storage)) return { stage: 'already-used', registered: false };
-  let result = { stage: 'identity-fetcher', registered: false };
+  if (binding == null) return { stage: 'identity-binding-missing', registered: false };
+  let fetcher;
   try {
-    const fetcher = await bounded(() => binding.newFetcher(identity), deadline);
-    result.stage = 'tcp-registration';
-    await bounded(() => container.interceptOutboundTcp(ip, fetcher), deadline);
-    result = { stage: 'container-start', registered: true, containerStopped: false };
-  } catch {
-    return result;
+    if (typeof binding.newFetcher !== 'function') return { stage: 'identity-method-missing', registered: false };
+    fetcher = await bounded(() => binding.newFetcher(identity), deadline);
+  } catch (error) {
+    const stage = error instanceof DeadlineExceeded ? 'identity-fetcher-timeout' : 'identity-fetcher-rejected';
+    return { stage, registered: false };
   }
+  try {
+    await bounded(() => container.interceptOutboundTcp(ip, fetcher), deadline);
+  } catch {
+    return { stage: 'tcp-registration', registered: false };
+  }
+  const result = { stage: 'container-start', registered: true, containerStopped: false };
   let started = false;
   try {
     if (Date.now() >= deadline || container.running) throw Error('Unavailable or already running');

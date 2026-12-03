@@ -15,7 +15,7 @@ const environment = () => ({
   EXPIRES_AT: String(Date.now() + 60_000),
 });
 
-function fixture({ registration, mintError, failedStart, result, runtimeConfig = config } = {}) {
+function fixture({ registration, mintError, failedStart, result, runtimeConfig = config, bindingKind } = {}) {
   const db = new DatabaseSync(':memory:');
   const storage = {
     sql: { exec(query) {
@@ -58,7 +58,9 @@ function fixture({ registration, mintError, failedStart, result, runtimeConfig =
     return fetcher;
   } };
   return {
-    probe: () => runProbe({ storage, container }, binding, Date.now() + 60_000, runtimeConfig),
+    probe: () => runProbe({ storage, container },
+      bindingKind === 'absent' ? undefined : bindingKind === 'no-method' ? {} : binding,
+      Date.now() + 60_000, runtimeConfig),
     state: () => state,
     close: () => db.close(),
     storage,
@@ -123,7 +125,9 @@ test('concurrent and later authenticated calls cannot launch another container; 
 
 test('fetcher or intercept failure does not start the container and burns the claim', async (t) => {
   for (const [options, stage] of [
-    [{ mintError: true }, 'identity-fetcher'],
+    [{ bindingKind: 'absent' }, 'identity-binding-missing'],
+    [{ bindingKind: 'no-method' }, 'identity-method-missing'],
+    [{ mintError: true }, 'identity-fetcher-rejected'],
     [{ get registration() { return { then(_, reject) { reject(Error('private platform data')); } }; } }, 'tcp-registration'],
   ]) {
     const f = fixture(options);

@@ -19,7 +19,8 @@ HERE = Path(__file__).resolve().parent
 CLASS = 'AlphaProbeContainer'
 MODULES = ('worker.mjs', 'probe.mjs', 'greeting.mjs')
 SUBDOMAIN_API_DATE = ['-H', 'Cloudflare-Workers-Script-Api-Date: 2025-08-01']
-STAGES = {'expired', 'already-used', 'durable-object', 'identity-fetcher', 'tcp-registration',
+STAGES = {'expired', 'already-used', 'durable-object', 'identity-binding-missing', 'identity-method-missing',
+          'identity-fetcher-rejected', 'identity-fetcher-timeout', 'tcp-registration',
           'container-start', 'container-result', 'container-exit', 'greeting', 'non-ssh', 'runtime-config',
           'tcp-timeout', 'tcp-error', 'tcp-closed'}
 SAFE_ERROR_TEXT = {
