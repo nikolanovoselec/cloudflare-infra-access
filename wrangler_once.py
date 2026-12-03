@@ -13,6 +13,40 @@ import tempfile
 from run_once import Attempt, HERE, MODULES, Stop, interrupted, now, require
 
 
+VALIDATION_DETAILS = (
+    (r'no such module|cannot (?:find|resolve) module|module not found', 'unresolved module'),
+    (r'does not provide an export|no matching export|not exported', 'missing module export'),
+    (r'\bReferenceError\b[^\n]*\bis not defined\b', 'undefined reference'),
+    (r'\bSyntaxError\b', 'syntax error'),
+    (r'\bTypeError\b', 'type error'),
+    (r'startup[^\n]*CPU time', 'startup CPU limit'),
+    (r'startup[^\n]*memory', 'startup memory limit'),
+)
+
+
+def response_errors(text):
+    # The raw response may contain private values. Emit only numeric codes and fixed labels.
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return []
+    errors = body.get('errors') if isinstance(body, dict) else None
+    if not isinstance(errors, list):
+        return []
+    result = []
+    for error in errors:
+        if not isinstance(error, dict) or type(code := error.get('code')) is not int:
+            continue
+        item = {'code': code}
+        message = error.get('message')
+        if code == 10021 and isinstance(message, str):
+            detail = next((label for pattern, label in VALIDATION_DETAILS if re.search(pattern, message, re.I)), None)
+            if detail:
+                item['validation'] = detail
+        result.append(item)
+    return result
+
+
 def api_events(output, worker_url):
     """Keep only fixed route labels and non-secret response fields from Wrangler debug output."""
     output = re.sub(r'\x1b\[[0-9;]*m', '', output)
@@ -24,13 +58,17 @@ def api_events(output, worker_url):
         status = re.search(r'(?m)^\s*-- START CF API RESPONSE:[^\n]*\b([1-5]\d\d)\s*$', request)
         if not status:
             continue
-        header_block = request[status.end():].split('RESPONSE:', 1)[0]
+        response = request[status.end():].split('-- END CF API RESPONSE', 1)[0]
+        header_block, _, body = response.partition('RESPONSE:')
         ray = re.search(r'"cf-ray"\s*:\s*"([a-fA-F0-9]+-[A-Z]{3})"', header_block)
         date = re.search(r'"date"\s*:\s*"([A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d\d:\d\d:\d\d GMT)"', header_block)
         upload = (method, url) in [('PUT', worker_url), ('POST', worker_url + '/versions')]
-        yield {'stage': 'worker-upload' if upload else 'wrangler-other-api',
-               'method': method, 'status': int(status[1]),
-               'cf_ray': ray[1] if ray else None, 'http_date': date[1] if date else None}
+        event = {'stage': 'worker-upload' if upload else 'wrangler-other-api',
+                 'method': method, 'status': int(status[1]),
+                 'cf_ray': ray[1] if ray else None, 'http_date': date[1] if date else None}
+        if upload and (errors := response_errors(body)):
+            event['errors'] = errors
+        yield event
 
 
 def deploy(attempt, executable):
@@ -54,22 +92,29 @@ def deploy(attempt, executable):
         for name in MODULES:
             shutil.copyfile(HERE / name, work / name)
         (work / 'wrangler.json').write_text(json.dumps(config))
+        # Wrangler hides even response headers by default. Keep the detailed trace in memory only.
         env = dict(os.environ, CI='true', WRANGLER_SEND_METRICS='false', WRANGLER_LOG='debug',
-                   WRANGLER_WRITE_LOGS='false', WRANGLER_LOG_PATH=str(work / 'wrangler.log'))
+                   WRANGLER_LOG_SANITIZE='false', WRANGLER_WRITE_LOGS='false')
         attempt.state['wrangler_invoked'] = True
         attempt.save()
         result = subprocess.run([executable, 'deploy', '--config', 'wrangler.json', '--no-autoconfig',
                                  '--containers-rollout', 'none'], cwd=work, env=env,
-                                capture_output=True, text=True, errors='replace', timeout=150)
-    output = result.stdout + '\n' + result.stderr
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors='replace', timeout=150)
+    output = result.stdout
     events = list(api_events(output, attempt.api + attempt.path))
-    codes = sorted({int(code) for code in re.findall(r'\[code: (\d{1,8})\]', output)})
     uploads = [event for event in events if event['stage'] == 'worker-upload']
+    codes = sorted({error['code'] for event in uploads for error in event.get('errors', [])})
+    if not codes:
+        codes = sorted({int(code) for code in re.findall(r'\[code: (\d{1,8})\]', output)})
     attempt.state.update(wrangler_exit=result.returncode, api_error_codes=codes, upload_responses=uploads)
     for event in events:
         if event['stage'] == 'worker-upload' or event['status'] >= 400:
             print(f"{event['stage']}: {event['method']} HTTP {event['status']}; "
                   f"CF Ray {event['cf_ray'] or 'not captured'}; {event['http_date'] or 'no response timestamp'}")
+            for error in event.get('errors', []):
+                if 'validation' in error:
+                    print(f"Worker validation {error['code']}: {error['validation']}")
     print('Wrangler API error codes:', ', '.join(map(str, codes)) or 'none captured')
     require(result.returncode == 0, 'Wrangler failed; see recorded upload response and API error codes')
     _, owned, _ = attempt.readback_worker('worker-ownership')

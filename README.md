@@ -1,15 +1,13 @@
 # Cloudflare Infrastructure Access alpha reproducer
 
 > [!IMPORTANT]
-> **Latest Worker upload blocked: HTTP 403 / Cloudflare error `10196`**
+> **Latest Wrangler upload blocked: HTTP 400 / Cloudflare error `10021`**
 >
-> Cloudflare confirmed the account's VPC identity alpha flag is enabled. The retry returned [`10196` (Workers VPC permission denied)](https://developers.cloudflare.com/workers-vpc/reference/troubleshooting/#error-10196-when-deploying-a-worker-with-a-vpc-binding) instead of `10015`.
->
-> [Failed upload and logs](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47066272183) · CF Ray `a6412dc8f917f290-IAD` · 2026-12-03 08:25:07 UTC
+> Adding Connectivity Directory Admin changed the response from `403 / 10196` to [`400 / 10021` (Worker validation)](https://developers.cloudflare.com/workers/observability/errors/#validation-errors-10021). Cloudflare confirmed that the account's alpha flag is enabled. The [Wrangler run](https://github.com/nikolanovoselec/cloudflare-infra-access/actions/runs/47072596113) did not retain the validation detail or upload Ray. No Worker was created.
 
 **Reproducer:** [Wrangler manifest](wrangler.jsonc) · [Worker entry point](worker.mjs) · [Container TCP probe](probe.mjs) · [REST uploader used in CI](run_once.py)
 
-The failing REST run used `run_once.py`, not Wrangler. Its `cloudflare-alpha-evidence` artifact includes the exact upload-mode `metadata.safe.json`. To compare with the CLI, select `wrangler` in Actions: it uses the checked-in manifest, disables Container rollout, and retires the temporary Worker after the attempt.
+The failing REST run used `run_once.py`, not Wrangler. Its `cloudflare-alpha-evidence` artifact includes the exact upload-mode `metadata.safe.json`. To compare with the CLI, select `wrangler` in Actions: it uses the checked-in manifest, disables Container rollout, and retires the temporary Worker after the attempt. The Wrangler artifact records upload response codes, Ray and timestamp when available, and recognized validation categories without publishing the raw trace.
 
 ## Intended SSH experience
 
